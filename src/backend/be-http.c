@@ -101,7 +101,7 @@ static int http_post(void *handle, char *uri, const char *clientid, const char *
 	CURL *curl;
 	struct curl_slist *headerlist=NULL;
 	int re, urllen = 0;
-	int respCode = 0;
+	long respCode = 0;
 	int ok = BACKEND_DEFER;
 	char *url;
 	char *data;
