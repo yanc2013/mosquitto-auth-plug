@@ -196,7 +196,8 @@ static int http_post(void *handle, char *uri, const char *clientid, const char *
 	curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
 	curl_easy_setopt(curl, CURLOPT_USERNAME, username);
 	curl_easy_setopt(curl, CURLOPT_PASSWORD, password);
-	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10);
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)conf->connect_timeout_ms);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)conf->timeout_ms);
 
 	re = curl_easy_perform(curl);
 	if (re == CURLE_OK) {
@@ -286,15 +287,31 @@ void *be_http_init()
 
 	conf->retry_count = p_stab("http_retry_count") == NULL ? 3 : atoi(p_stab("http_retry_count"));
 
+	/* Set timeout(MS) value from .conf file*/
+	conf->connect_timeout_ms = p_stab("http_connect_timeout_ms") == NULL ? HTTP_CONNECT_TIMEOUT_MS_DEFAULT : atoi(p_stab("http_connect_timeout_ms"));
+	conf->timeout_ms = p_stab("http_timeout_ms") == NULL ? HTTP_TIMEOUT_MS_DEFAULT : atoi(p_stab("http_timeout_ms"));
+	/* check invalid */
+	if (conf->connect_timeout_ms <= 0) {
+		_log(LOG_NOTICE, "[HTTP] INIT invalid connect_timeout_ms=%d, using default=%d", conf->connect_timeout_ms, HTTP_CONNECT_TIMEOUT_MS_DEFAULT);
+		conf->connect_timeout_ms = HTTP_CONNECT_TIMEOUT_MS_DEFAULT;
+	}
+	if (conf->timeout_ms <= 0) {
+		_log(LOG_NOTICE, "[HTTP] INIT invalid timeout_ms=%d, using default=%d", conf->timeout_ms, HTTP_TIMEOUT_MS_DEFAULT);
+		conf->timeout_ms = HTTP_TIMEOUT_MS_DEFAULT;
+	}
+
 	_log(LOG_DEBUG, "[HTTP] INIT with_tls=%s", conf->with_tls);
 	_log(LOG_DEBUG, "[HTTP] INIT getuser_uri=%s", getuser_uri);
 	_log(LOG_DEBUG, "[HTTP] INIT superuser_uri=%s", superuser_uri);
 	_log(LOG_DEBUG, "[HTTP] INIT aclcheck_uri=%s", aclcheck_uri);
-
+	/* Print params */
 	_log(LOG_DEBUG, "[HTTP] INIT getuser_params=%s", conf->getuser_envs);
 	_log(LOG_DEBUG, "[HTTP] INIT superuser_params=%s", conf->superuser_envs);
 	_log(LOG_DEBUG, "[HTTP] INIT aclcheck_params=%s", conf->aclcheck_envs);
+	/* Print timeout and retry count */
 	_log(LOG_DEBUG, "[HTTP] INIT retry_count=%d", conf->retry_count);
+	_log(LOG_DEBUG, "[HTTP] INIT connect_timeout_ms=%d", conf->connect_timeout_ms);
+	_log(LOG_DEBUG, "[HTTP] INIT timeout_ms=%d", conf->timeout_ms);
 
 	return (conf);
 };

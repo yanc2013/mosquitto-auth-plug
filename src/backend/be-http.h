@@ -33,6 +33,9 @@
 #define METHOD_SUPERUSER 2
 #define METHOD_ACLCHECK  3
 
+#define HTTP_CONNECT_TIMEOUT_MS_DEFAULT 1000
+#define HTTP_TIMEOUT_MS_DEFAULT         3000
+
 struct http_backend {
 	char *hostname;
 	int port;
@@ -46,6 +49,8 @@ struct http_backend {
 	char *with_tls;
 	char *basic_auth;
 	int retry_count;
+	int connect_timeout_ms;
+	int timeout_ms;
 };
 
 void *be_http_init();
