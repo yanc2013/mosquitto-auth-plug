@@ -308,6 +308,7 @@ void *be_http_init()
 	_log(LOG_DEBUG, "[HTTP] INIT getuser_params=%s", conf->getuser_envs);
 	_log(LOG_DEBUG, "[HTTP] INIT superuser_params=%s", conf->superuser_envs);
 	_log(LOG_DEBUG, "[HTTP] INIT aclcheck_params=%s", conf->aclcheck_envs);
+	// _log(LOG_DEBUG, "[HTTP] INIT basic_auth=%s", conf->basic_auth);
 	/* Print timeout and retry count */
 	_log(LOG_DEBUG, "[HTTP] INIT retry_count=%d", conf->retry_count);
 	_log(LOG_DEBUG, "[HTTP] INIT connect_timeout_ms=%d", conf->connect_timeout_ms);
