@@ -28,13 +28,14 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
+#ifndef USERDATA_H
+#define USERDATA_H
 
+#include <stdbool.h>
 #include <time.h>
 #include "backends.h"
 #include "cache.h"
 
-#ifndef USERDATA_H
-#define USERDATA_H
 
 struct cliententry {
 	void *key;
@@ -42,6 +43,7 @@ struct cliententry {
 	char *clientid;         /* Actual MQTT Client ID */
 	char *backend_name;     /* Authentication backend */
 	struct client_gc *gc;   /* MQTT Client GC */
+	bool authenticated_once;/* Whether this entry has ever authenticated successfully */
 
 	UT_hash_handle hh;
 };

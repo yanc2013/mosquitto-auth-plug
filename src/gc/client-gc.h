@@ -31,9 +31,12 @@
 #ifndef CLIENT_GC_H
 #define CLIENT_GC_H
 
+#include <stdbool.h>
+#include <time.h>
 
 
 struct userdata;
+struct cliententry;
 
 typedef enum {
     GC_ACTIVE = 0,
@@ -41,19 +44,25 @@ typedef enum {
     GC_KICK_PENDING
 } gc_state_t;
 
+typedef enum {
+    GC_PHASE_SCAN = 0,
+    GC_PHASE_REMOVE,
+    GC_PHASE_KICK
+} gc_phase_t;
+
+typedef enum {
+    GC_REASON_NONE = 0,
+    GC_REASON_AUTH_FAILED
+} gc_reason_t;
+
 struct client_gc {
     time_t created_at;
     time_t last_seen;
     time_t state_changed_at;
 
     gc_state_t state;
+    gc_reason_t reason;
 };
-
-typedef enum {
-    GC_PHASE_SCAN = 0,
-    GC_PHASE_REMOVE,
-    GC_PHASE_KICK
-} gc_phase_t;
 
 typedef struct client_gc_idle_rule {
     char *pattern;
@@ -80,5 +89,6 @@ int client_gc_add_idle_rule(struct userdata *ud, const char *value);
 void client_gc_cleanup(struct userdata *ud);
 void client_gc_tick(struct userdata *ud);
 void client_gc_touch(struct client_gc *gc);
+void client_gc_internal_init(struct cliententry *entry);
 
 #endif /* CLIENT_GC_H */

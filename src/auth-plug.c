@@ -98,6 +98,7 @@ static void authcache_remove(struct userdata *ud, struct cacheentry *a);
 static void auth_failure_log(struct userdata *ud, const char *clientid, const char *username, int granted, const char *source);
 static void gc_configure(struct userdata *ud, struct mosquitto_auth_opt *auth_opts, int auth_opt_count);
 static void client_gc_touch_if_success(struct cliententry *e, int granted);
+static void cliententry_auth_result(struct cliententry *e, int granted);
 
 
 
@@ -589,7 +590,7 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 			bool gc_pending = e->gc != NULL && e->gc->state != GC_ACTIVE;
 			if(id_changed || gc_pending) {
 				_log(LOG_DEBUG,
-					"[PLUG] AUTH RECREATE: client=%p, old_clientid=%s, new_clientid=%s, gc_state=%d, id_changed=%d, gc_pending=%d, created_at=%lld, last_seen=%lld, state_changed_at=%lld",
+					"[PLUG] AUTH RECREATE: client=%p, old_clientid=%s, new_clientid=%s, gc_state=%d, id_changed=%d, gc_pending=%d, created_at=%lld, last_seen=%lld, state_changed_at=%lld, auth_once=%d",
 					(void *)client,
 					e->clientid ? e->clientid : "NULL",
 					id ? id : "NULL",
@@ -598,7 +599,9 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 					(int)gc_pending,
 					e->gc ? (long long)e->gc->created_at : 0LL,
 					e->gc ? (long long)e->gc->last_seen : 0LL,
-					e->gc ? (long long)e->gc->state_changed_at : 0LL);
+					e->gc ? (long long)e->gc->state_changed_at : 0LL,
+					(int)e->authenticated_once
+				);
 				/* Discard the stale or pending client entry. */
 				cliententry_remove(ud, e);
 				e = NULL;
@@ -608,14 +611,16 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 		if (e) {
 
 			_log(LOG_DEBUG,
-				"[PLUG] AUTH REUSE: client=%p, old_clientid=%s, new_clientid=%s, gc_state=%d, created_at=%lld, last_seen=%lld, state_changed_at=%lld",
+				"[PLUG] AUTH REUSE: client=%p, old_clientid=%s, new_clientid=%s, gc_state=%d, created_at=%lld, last_seen=%lld, state_changed_at=%lld, auth_once=%d",
 				(void *)client,
 				e->clientid ? e->clientid : "NULL",
 				id ? id : "NULL",
 				e->gc ? (int)e->gc->state : -1,
 				e->gc ? (long long)e->gc->created_at : 0LL,
 				e->gc ? (long long)e->gc->last_seen : 0LL,
-				e->gc ? (long long)e->gc->state_changed_at : 0LL);
+				e->gc ? (long long)e->gc->state_changed_at : 0LL,
+				(int)e->authenticated_once
+			);
 
 			/* Update existing client entry. */
 			free(e->username);
@@ -631,17 +636,20 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 			e->username = strdup(username);
 			e->clientid = id ? strdup(id) : NULL;
 			e->backend_name = NULL;
+			e->authenticated_once = false;
 			e->gc = NULL;
 
 			/* Create client garbage collection */
 			if (ud->gc_mgr && ud->gc_mgr->enabled) {
-				e->gc = calloc(1, sizeof(struct client_gc));
-				if (e->gc) {
-					e->gc->created_at = time(NULL);
-					e->gc->last_seen = e->gc->created_at;
-					e->gc->state_changed_at = e->gc->created_at;
-					e->gc->state = GC_ACTIVE;
-				}
+				// e->gc = calloc(1, sizeof(struct client_gc));
+				// if (e->gc) {
+				// 	e->gc->created_at = time(NULL);
+				// 	e->gc->last_seen = e->gc->created_at;
+				// 	e->gc->state_changed_at = e->gc->created_at;
+				// 	e->gc->state = GC_ACTIVE;
+				// 	e->gc->reason = GC_REASON_NONE;
+				// }
+				client_gc_internal_init(e);
 			}
 
 			HASH_ADD(hh, ud->clients, key, sizeof(void *), e);
@@ -652,12 +660,13 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 	granted = auth_cache_q(username, password, userdata, &cached_backend);
 	if (granted != MOSQ_ERR_UNKNOWN) {
 
-		_log(LOG_DEBUG, "[PLUG] AUTH %s CACHED(%d): clientid=%s, username=%s, backend=%s Tracked clients: %u",
+		_log(LOG_DEBUG, "[PLUG] AUTH %s CACHED(%d): clientid=%s, username=%s, backend=%s, auth_once=%d Tracked clients: %u",
 			(granted == MOSQ_ERR_SUCCESS) ? "SUCCESS" : "FAILED",
 			granted,
 			(id) ? id : "NULL",
 			(username) ? username : "NULL",
 			(cached_backend) ? cached_backend : "none",
+			e ? (int)e->authenticated_once : -1,
 			tracked);
 
 		if (e) {
@@ -670,6 +679,9 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 
 		/* Update client activity after a successful authentication or ACL check */
 		client_gc_touch_if_success(e, granted);
+
+		/* Update authenticated_once and gc_reason */
+		cliententry_auth_result(e, granted);
 
 		auth_failure_log(ud, id, username, granted, "cache");
 
@@ -730,18 +742,23 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 		granted = MOSQ_ERR_UNKNOWN;
 	}
 
-	_log(LOG_DEBUG, "[PLUG] AUTH %s AUTHENTICATED(%d): clientid=%s, username=%s, backend=%s Tracked clients: %u",
+	_log(LOG_DEBUG, "[PLUG] AUTH %s AUTHENTICATED(%d): clientid=%s, username=%s, backend=%s, auth_once=%d Tracked clients: %u",
 		(granted == MOSQ_ERR_SUCCESS) ? "SUCCESS" : "FAILED",
 		granted,
 		(id) ? id : "NULL",
 		(username) ? username : "NULL",
 		(backend_name) ? backend_name : "none",
+		e ? (int)e->authenticated_once : -1,
 		tracked);
 
 	/* Update client activity after a successful authentication or ACL check */
 	client_gc_touch_if_success(e, granted);
 
+	/* Save auth to cache */
 	auth_cache(username, password, granted, userdata, backend_name);
+
+	/* Update authenticated_once and gc_reason */
+	cliententry_auth_result(e, granted);
 
 	auth_failure_log(ud, id, username, granted, "backend");
 
@@ -1133,4 +1150,19 @@ static void client_gc_touch_if_success(struct cliententry *e, int granted)
 {
 	if (granted == MOSQ_ERR_SUCCESS && e != NULL && e->gc != NULL)
 		client_gc_touch(e->gc);
+}
+
+static void cliententry_auth_result(struct cliententry *e, int granted)
+{
+    if (e == NULL)
+        return;
+
+    if (granted == MOSQ_ERR_SUCCESS) {
+        e->authenticated_once = true;
+    } else if (e->gc != NULL) {
+        /* Schedule garbage collection for authentication failure. */
+        e->gc->state = GC_REMOVE_PENDING;
+        e->gc->state_changed_at = time(NULL);
+        e->gc->reason = GC_REASON_AUTH_FAILED;
+    }
 }

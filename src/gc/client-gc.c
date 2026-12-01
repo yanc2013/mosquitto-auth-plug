@@ -83,6 +83,8 @@
  *
  * GC_ACTIVE
  *     |
+ *     +-- Authentication failed --> GC_REMOVE_PENDING
+ *     |
  *     +-- Duplicate Client ID --> GC_REMOVE_PENDING
  *     |
  *     +-- Timeout ------------> GC_KICK_PENDING
@@ -131,6 +133,7 @@ static void client_gc_scan(struct userdata *ud, time_t now);
 static void client_gc_remove(struct userdata *ud, time_t now);
 static void client_gc_kick(struct userdata *ud, time_t now);
 static unsigned int client_gc_get_idle_timeout(const struct client_gc_manager *mgr, const char *clientid);
+static const char *client_gc_reason_str(gc_reason_t reason);
 static void _gc_log(int priority, const char *fmt, ...);
 
 static const char *gc_log_file = NULL;
@@ -281,6 +284,8 @@ void client_gc_cleanup(struct userdata *ud)
  *
  * GC_ACTIVE
  *     |
+ *     +-- Authentication failed --------------------> GC_REMOVE_PENDING
+ *     |
  *     +-- Newer connection with the same Client ID --> GC_REMOVE_PENDING
  *     |
  *     +-- Idle timeout or maximum lifetime --------> GC_KICK_PENDING
@@ -350,6 +355,21 @@ void client_gc_touch(struct client_gc *gc)
 
     if (gc->state == GC_KICK_PENDING) {
         gc->state = GC_ACTIVE;
+    }
+}
+
+void client_gc_internal_init(struct cliententry *entry)
+{
+    if (entry == NULL || entry->gc != NULL)
+        return;
+
+    entry->gc = calloc(1, sizeof(struct client_gc));
+    if (entry->gc) {
+        entry->gc->created_at = time(NULL);
+        entry->gc->last_seen = entry->gc->created_at;
+        entry->gc->state_changed_at = entry->gc->created_at;
+        entry->gc->state = GC_ACTIVE;
+        entry->gc->reason = GC_REASON_NONE;
     }
 }
 
@@ -467,9 +487,11 @@ static void client_gc_remove(struct userdata *ud, time_t now)
         if (e->gc->state != GC_REMOVE_PENDING)
             continue;
 
-        _gc_log(LOG_NOTICE, "[CLIENT-GC] REMOVE: clientid=%s, age=%lu",
+        _gc_log(LOG_NOTICE, "[CLIENT-GC] REMOVE: clientid=%s, age=%lu, reason=%s",
             e->clientid ? e->clientid : "(null)",
-            (unsigned long)(now >= e->gc->created_at ? now - e->gc->created_at : 0));
+            (unsigned long)(now >= e->gc->created_at ? now - e->gc->created_at : 0),
+            client_gc_reason_str(e->gc->reason)
+        );
 
         cliententry_remove(ud, e);
 
@@ -553,7 +575,21 @@ static unsigned int client_gc_get_idle_timeout(const struct client_gc_manager *m
     return mgr->idle_timeout;
 }
 
-void _gc_log(int priority, const char *fmt, ...)
+static const char *client_gc_reason_str(gc_reason_t reason)
+{
+    switch (reason) {
+    case GC_REASON_NONE:
+        return "NONE";
+
+    case GC_REASON_AUTH_FAILED:
+        return "AUTH_FAILED";
+
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static void _gc_log(int priority, const char *fmt, ...)
 {
     va_list va;
     char *buffer = NULL;
