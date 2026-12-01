@@ -632,6 +632,10 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 		} else {
 			/* Create a new client entry. */
 			e = (struct cliententry *)malloc(sizeof(struct cliententry));
+			if(e == NULL) {
+				_log(LOG_DEBUG, "[PLUG] AUTH Failed to allocate client entry");
+				return MOSQ_ERR_NOMEM;
+			}
 			e->key = (void *)client;
 			e->username = strdup(username);
 			e->clientid = id ? strdup(id) : NULL;
@@ -639,17 +643,24 @@ int auth_unpwd_check(void *userdata, struct mosquitto *client, const char *usern
 			e->authenticated_once = false;
 			e->gc = NULL;
 
+			if (e->username == NULL || (id != NULL && e->clientid == NULL)) {
+				_log(LOG_DEBUG, "[PLUG] AUTH Failed to allocate client entry data");
+				free(e->username);
+				free(e->clientid);
+				free(e);
+				return MOSQ_ERR_NOMEM;
+			}
+
 			/* Create client garbage collection */
 			if (ud->gc_mgr && ud->gc_mgr->enabled) {
-				// e->gc = calloc(1, sizeof(struct client_gc));
-				// if (e->gc) {
-				// 	e->gc->created_at = time(NULL);
-				// 	e->gc->last_seen = e->gc->created_at;
-				// 	e->gc->state_changed_at = e->gc->created_at;
-				// 	e->gc->state = GC_ACTIVE;
-				// 	e->gc->reason = GC_REASON_NONE;
-				// }
-				client_gc_internal_init(e);
+				rc = client_gc_internal_init(e);
+				if (rc != MOSQ_ERR_SUCCESS) {
+					_log(LOG_DEBUG, "[PLUG] AUTH Failed to initialize client GC");
+					free(e->username);
+					free(e->clientid);
+					free(e);
+					return rc;
+				}
 			}
 
 			HASH_ADD(hh, ud->clients, key, sizeof(void *), e);

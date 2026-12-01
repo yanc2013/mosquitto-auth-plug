@@ -91,6 +91,10 @@
  *                                    |
  *                                    +-- Activity detected --> GC_ACTIVE
  *                                    |
+ *                                    +-- Missing Client ID --> GC_REMOVE_PENDING
+ *                                    |
+ *                                    +-- Newer connection with the same Client ID --> GC_REMOVE_PENDING
+ *                                    |
  *                                    +-- Kick succeeded ----> GC_REMOVE_PENDING
  *                                    |
  *                                    +-- Client not found --> GC_REMOVE_PENDING
@@ -290,6 +294,12 @@ void client_gc_cleanup(struct userdata *ud)
  *     |
  *     +-- Idle timeout or maximum lifetime --------> GC_KICK_PENDING
  *                                                        |
+ *                                                        +-- Activity detected --> GC_ACTIVE
+ *                                                        |
+ *                                                        +-- Missing Client ID --> GC_REMOVE_PENDING
+ *                                                        |
+ *                                                        +-- Newer connection with the same Client ID --> GC_REMOVE_PENDING
+ *                                                        |
  *                                                        +-- Kick succeeded ----> GC_REMOVE_PENDING
  *                                                        |
  *                                                        +-- Client not found --> GC_REMOVE_PENDING
@@ -358,19 +368,25 @@ void client_gc_touch(struct client_gc *gc)
     }
 }
 
-void client_gc_internal_init(struct cliententry *entry)
+int client_gc_internal_init(struct cliententry *entry)
 {
-    if (entry == NULL || entry->gc != NULL)
-        return;
+    if (entry == NULL)
+        return MOSQ_ERR_INVAL;
+
+    if (entry->gc != NULL)
+        return MOSQ_ERR_SUCCESS;
 
     entry->gc = calloc(1, sizeof(struct client_gc));
-    if (entry->gc) {
-        entry->gc->created_at = time(NULL);
-        entry->gc->last_seen = entry->gc->created_at;
-        entry->gc->state_changed_at = entry->gc->created_at;
-        entry->gc->state = GC_ACTIVE;
-        entry->gc->reason = GC_REASON_NONE;
-    }
+    if (entry->gc == NULL)
+        return MOSQ_ERR_NOMEM;
+
+    entry->gc->created_at = time(NULL);
+    entry->gc->last_seen = entry->gc->created_at;
+    entry->gc->state_changed_at = entry->gc->created_at;
+    entry->gc->state = GC_ACTIVE;
+    entry->gc->reason = GC_REASON_NONE;
+
+    return MOSQ_ERR_SUCCESS;
 }
 
 
@@ -528,6 +544,11 @@ static void client_gc_kick(struct userdata *ud, time_t now)
 
         /* Cannot kick client: Client ID is missing */
         if (e->clientid == NULL || e->clientid[0] == '\0') {
+            gc->state = GC_REMOVE_PENDING;
+            gc->state_changed_at = now;
+            gc->reason = GC_REASON_MISSING_CLIENT_ID;
+
+            _gc_log(LOG_NOTICE, "[CLIENT-GC] KICK: missing clientid, marked REMOVE_PENDING");
             continue;
         }
 
@@ -583,6 +604,9 @@ static const char *client_gc_reason_str(gc_reason_t reason)
 
     case GC_REASON_AUTH_FAILED:
         return "AUTH_FAILED";
+    
+    case GC_REASON_MISSING_CLIENT_ID:
+        return "MISSING_CLIENT_ID";
 
     default:
         return "UNKNOWN";

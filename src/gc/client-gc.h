@@ -52,7 +52,8 @@ typedef enum {
 
 typedef enum {
     GC_REASON_NONE = 0,
-    GC_REASON_AUTH_FAILED
+    GC_REASON_AUTH_FAILED,
+    GC_REASON_MISSING_CLIENT_ID
 } gc_reason_t;
 
 struct client_gc {
@@ -89,6 +90,6 @@ int client_gc_add_idle_rule(struct userdata *ud, const char *value);
 void client_gc_cleanup(struct userdata *ud);
 void client_gc_tick(struct userdata *ud);
 void client_gc_touch(struct client_gc *gc);
-void client_gc_internal_init(struct cliententry *entry);
+int client_gc_internal_init(struct cliententry *entry);
 
 #endif /* CLIENT_GC_H */
