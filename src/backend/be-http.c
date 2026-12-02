@@ -207,7 +207,7 @@ static int http_post(void *handle, char *uri, const char *clientid, const char *
 		} else if (re == CURLE_OK && respCode >= 500) {
 			ok = BACKEND_ERROR;
 		} else {
-			//_log(LOG_NOTICE, "http auth fail re=%d respCode=%d", re, respCode);
+			//_log(LOG_NOTICE, "http auth fail re=%d respCode=%ld", re, respCode);
 		}
 	} else {
 		_log(LOG_DEBUG, "[HTTP] http req fail url=%s re=%s", url, curl_easy_strerror(re));
@@ -247,14 +247,15 @@ void *be_http_init()
 		_fatal("Mandatory parameter `http_getuser_uri' missing");
 		return (NULL);
 	}
-	if ((superuser_uri = p_stab("http_superuser_uri")) == NULL) {
-		_fatal("Mandatory parameter `http_superuser_uri' missing");
-		return (NULL);
-	}
 	if ((aclcheck_uri = p_stab("http_aclcheck_uri")) == NULL) {
 		_fatal("Mandatory parameter `http_aclcheck_uri' missing");
 		return (NULL);
 	}
+	// if ((superuser_uri = p_stab("http_superuser_uri")) == NULL) {
+	// 	_fatal("Mandatory parameter `http_superuser_uri' missing");
+	// 	return (NULL);
+	// }
+	superuser_uri = p_stab("http_superuser_uri");
 
 	conf = (struct http_backend *)malloc(sizeof(struct http_backend));
 	conf->hostname = hostname;
@@ -266,8 +267,8 @@ void *be_http_init()
 		conf->hostheader = NULL;
 	}
 	conf->getuser_uri = getuser_uri;
-	conf->superuser_uri = superuser_uri;
 	conf->aclcheck_uri = aclcheck_uri;
+	conf->superuser_uri = superuser_uri;
 
 	conf->getuser_envs = p_stab("http_getuser_params");
 	conf->superuser_envs = p_stab("http_superuser_params");
@@ -301,9 +302,9 @@ void *be_http_init()
 	}
 
 	_log(LOG_DEBUG, "[HTTP] INIT with_tls=%s", conf->with_tls);
-	_log(LOG_DEBUG, "[HTTP] INIT getuser_uri=%s", getuser_uri);
-	_log(LOG_DEBUG, "[HTTP] INIT superuser_uri=%s", superuser_uri);
-	_log(LOG_DEBUG, "[HTTP] INIT aclcheck_uri=%s", aclcheck_uri);
+	_log(LOG_DEBUG, "[HTTP] INIT getuser_uri=%s", conf->getuser_uri);
+	_log(LOG_DEBUG, "[HTTP] INIT aclcheck_uri=%s", conf->aclcheck_uri);
+	_log(LOG_DEBUG, "[HTTP] INIT superuser_uri=%s", (conf->superuser_uri && *conf->superuser_uri) ? conf->superuser_uri : "(disabled)");
 	/* Print params */
 	_log(LOG_DEBUG, "[HTTP] INIT getuser_params=%s", conf->getuser_envs);
 	_log(LOG_DEBUG, "[HTTP] INIT superuser_params=%s", conf->superuser_envs);
@@ -347,6 +348,11 @@ int be_http_superuser(void *handle, const char *username)
 {
 	struct http_backend *conf = (struct http_backend *)handle;
 	int re, try;
+
+	/* Skip superuser checks when no URI is configured. */
+	if (conf->superuser_uri == NULL || *conf->superuser_uri == '\0') {
+		return BACKEND_DEFER;
+	}
 
 	re = BACKEND_ERROR;
 	try = 0;
