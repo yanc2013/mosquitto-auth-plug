@@ -924,16 +924,17 @@ int auth_acl_check(void *userdata, int access, struct mosquitto *client,
 	for (bep = ud->be_list; bep && *bep; bep++) {
 		struct backend_p *b = *bep;
 
-		/* Use the explicitly configured ACL backend */
+		/* Select the ACL backend */
 		if (ud->acl_backend != NULL) {
+			/* Use the explicitly configured ACL backend */
 			if (ud->acl_backend != b) {
 				continue;
 			}
-		}
-
-		/* Match the authentication backend for tracked clients only */
-		else if (match_auth_backend && strcmp(auth_backend, b->name) != 0) {
-			continue;
+		} else if (match_auth_backend) {
+			/* Match the authentication backend for tracked clients only */
+			if (strcmp(auth_backend, b->name) != 0) {
+				continue;
+			}
 		}
 
 		match = b->aclcheck((*bep)->conf, clientid, username, topic, access);
