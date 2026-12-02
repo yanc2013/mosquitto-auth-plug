@@ -99,6 +99,7 @@ static void auth_failure_log(struct userdata *ud, const char *clientid, const ch
 static void gc_configure(struct userdata *ud, struct mosquitto_auth_opt *auth_opts, int auth_opt_count);
 static void client_gc_touch_if_success(struct cliententry *e, int granted);
 static void cliententry_auth_result(struct cliententry *e, int granted);
+static bool acl_backend_matches(struct userdata *ud, struct backend_p *b, bool match_auth_backend, const char *auth_backend);
 
 
 
@@ -800,6 +801,7 @@ int auth_acl_check(void *userdata, int access, struct mosquitto *client,
 			clientid = e->clientid;
 			username = e->username;
 			auth_backend = e->backend_name;
+			/* Match the authentication backend by default for tracked clients */
 			match_auth_backend = true;
 		} else {
 			bool client_cert = (compat_client_certificate(client) != NULL);
@@ -882,8 +884,7 @@ int auth_acl_check(void *userdata, int access, struct mosquitto *client,
 	}
 
 
-	/* Check for usernames exempt from ACL checking, first */
-
+	/* Check for usernames exempt from ACL checking, first (Global Superuser) */
 	if (ud->superusers) {
 		if (fnmatch(ud->superusers, username, 0) == 0) {
 			_log(LOG_DEBUG, "[PLUG] ACL aclcheck(%s, %s, %d) GLOBAL SUPERUSER=Y", username, topic, access);
@@ -892,8 +893,21 @@ int auth_acl_check(void *userdata, int access, struct mosquitto *client,
 		}
 	}
 
+	/* Authentication backend must be available in match mode */
+	if (match_auth_backend && auth_backend == NULL && ud->acl_backend == NULL) {
+		_log(LOG_NOTICE, "[PLUG] ACL aclcheck(%s): authentication backend not available", username ? username : "NULL");
+		granted = MOSQ_DENY_ACL;
+		goto outout;
+	}
+
+	/* Check backend-specific superuser privileges */
 	for (bep = ud->be_list; bep && *bep; bep++) {
 		struct backend_p *b = *bep;
+
+		/* Select the ACL backend */
+		if (!acl_backend_matches(ud, b, match_auth_backend, auth_backend)) {
+			continue;
+		}
 
 		match = b->superuser(b->conf, username);
 		if (match == BACKEND_ALLOW) {
@@ -913,28 +927,12 @@ int auth_acl_check(void *userdata, int access, struct mosquitto *client,
 	/*
 	 * Check authorization in the back-end used to authenticate the user.
 	 */
-
-	/* Authentication backend must be available in match mode */
-	if (match_auth_backend && auth_backend == NULL && ud->acl_backend == NULL) {
-		_log(LOG_NOTICE, "[PLUG] ACL aclcheck(%s): authentication backend not available", username ? username : "NULL");
-		granted = MOSQ_DENY_ACL;
-		goto outout;
-	}
-
 	for (bep = ud->be_list; bep && *bep; bep++) {
 		struct backend_p *b = *bep;
 
 		/* Select the ACL backend */
-		if (ud->acl_backend != NULL) {
-			/* Use the explicitly configured ACL backend */
-			if (ud->acl_backend != b) {
-				continue;
-			}
-		} else if (match_auth_backend) {
-			/* Match the authentication backend for tracked clients only */
-			if (strcmp(auth_backend, b->name) != 0) {
-				continue;
-			}
+		if (!acl_backend_matches(ud, b, match_auth_backend, auth_backend)) {
+			continue;
 		}
 
 		match = b->aclcheck((*bep)->conf, clientid, username, topic, access);
@@ -1177,4 +1175,28 @@ static void cliententry_auth_result(struct cliententry *e, int granted)
         e->gc->state_changed_at = time(NULL);
         e->gc->reason = GC_REASON_AUTH_FAILED;
     }
+}
+
+/*
+ * ACL backend selection:
+ * - Explicit backend: use the configured ACL backend.
+ * - Unset or "match": match the authentication backend for tracked clients.
+ * - Untracked clients: no backend restriction unless explicitly configured.
+ */
+static bool acl_backend_matches(struct userdata *ud, struct backend_p *b, bool match_auth_backend, const char *auth_backend)
+{
+    /* Select the ACL backend */
+    if (ud->acl_backend != NULL) {
+        /* Use the explicitly configured ACL backend */
+        return ud->acl_backend == b;
+    }
+
+    /* Match the authentication backend */
+    if (match_auth_backend) {
+        /* Match the authentication backend for tracked clients only */
+        return auth_backend != NULL && strcmp(auth_backend, b->name) == 0;
+    }
+
+    /* No backend restriction */
+    return true;
 }
