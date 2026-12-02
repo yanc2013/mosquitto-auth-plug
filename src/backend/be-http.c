@@ -251,10 +251,7 @@ void *be_http_init()
 		_fatal("Mandatory parameter `http_aclcheck_uri' missing");
 		return (NULL);
 	}
-	// if ((superuser_uri = p_stab("http_superuser_uri")) == NULL) {
-	// 	_fatal("Mandatory parameter `http_superuser_uri' missing");
-	// 	return (NULL);
-	// }
+
 	superuser_uri = p_stab("http_superuser_uri");
 
 	conf = (struct http_backend *)malloc(sizeof(struct http_backend));
