@@ -37,6 +37,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <unistd.h>
+#include <fnmatch.h>
 #include <mosquitto.h>
 #include <mosquitto_broker.h>
 #include <mosquitto_plugin.h>
@@ -472,44 +473,6 @@ static void free_acl(dllist * list)
 	}
 }
 
-void be_files_destroy(void *handle)
-{
-	be_files *const conf = (be_files *) handle;
-	pwd_entry *pwd;
-
-	while (!dllist_empty(&conf->passwords)) {
-		pwd = dllist_entry_element(conf->passwords.head.next, pwd_entry, entry);
-		dllist_entry_remove(&pwd->entry);
-		if (pwd->username)
-			free(pwd->username);
-		if (pwd->password)
-			free(pwd->password);
-		free_acl(&pwd->acl_entries);
-		free(pwd);
-	}
-
-	free_acl(&acl_entries);
-
-	free(conf);
-}
-
-int be_files_getuser(void *handle,
-		            const char *username,
-		            const char *password,
-		            char **phash, const char *clientid)
-{
-	be_files *const conf = (be_files *) handle;
-	pwd_entry *entry = find_pwd(conf, username);
-
-	*phash = (entry == NULL || entry->password == NULL) ? NULL : strdup(entry->password);
-	return BACKEND_DEFER;
-}
-
-int be_files_superuser(void *handle, const char *username)
-{
-	return 0;
-}
-
 static int do_aclcheck(dllist * acl_list,
 		           const char *clientid,
 		           const char *username,
@@ -594,6 +557,90 @@ static int do_aclcheck(dllist * acl_list,
 	return result;
 }
 
+/*
+ * Username pattern ACL.
+ *
+ * Example:
+ *   user u_*
+ *   topic read /stress/device/+/data
+ */
+static int do_user_pattern_aclcheck(be_files *conf,
+                                   const char *clientid,
+                                   const char *username,
+                                   const char *topic,
+                                   int access)
+{
+    pwd_entry *pwd;
+    int ret = BACKEND_DEFER;
+    int user_ret;
+
+    if (username == NULL)
+        return BACKEND_DEFER;
+
+    dllist_for_each_element(&conf->passwords, pwd, entry) {
+
+        /* Skip entries without username wildcards. */
+        if (strpbrk(pwd->username, "*?[") == NULL)
+            continue;
+
+        /* Skip the exact match already checked. */
+        if (strcmp(pwd->username, username) == 0)
+            continue;
+
+        /* Match username pattern. */
+        if (fnmatch(pwd->username, username, 0) != 0)
+            continue;
+
+        user_ret = do_aclcheck(&pwd->acl_entries, clientid, username, topic, access);
+
+        if (user_ret == BACKEND_DENY)
+            return BACKEND_DENY;
+
+        if (user_ret == BACKEND_ALLOW)
+            ret = BACKEND_ALLOW;
+    }
+
+    return ret;
+}
+
+void be_files_destroy(void *handle)
+{
+	be_files *const conf = (be_files *) handle;
+	pwd_entry *pwd;
+
+	while (!dllist_empty(&conf->passwords)) {
+		pwd = dllist_entry_element(conf->passwords.head.next, pwd_entry, entry);
+		dllist_entry_remove(&pwd->entry);
+		if (pwd->username)
+			free(pwd->username);
+		if (pwd->password)
+			free(pwd->password);
+		free_acl(&pwd->acl_entries);
+		free(pwd);
+	}
+
+	free_acl(&acl_entries);
+
+	free(conf);
+}
+
+int be_files_getuser(void *handle,
+		            const char *username,
+		            const char *password,
+		            char **phash, const char *clientid)
+{
+	be_files *const conf = (be_files *) handle;
+	pwd_entry *entry = find_pwd(conf, username);
+
+	*phash = (entry == NULL || entry->password == NULL) ? NULL : strdup(entry->password);
+	return BACKEND_DEFER;
+}
+
+int be_files_superuser(void *handle, const char *username)
+{
+	return 0;
+}
+
 int be_files_aclcheck(void *handle,
 		          const char *clientid,
 		          const char *username,
@@ -601,8 +648,9 @@ int be_files_aclcheck(void *handle,
 		          int access)
 {
 	be_files *const conf = (be_files *) handle;
-	pwd_entry *pwd = find_pwd(conf, username);
+	pwd_entry *pwd = username != NULL ? find_pwd(conf, username) : NULL;
 	int ret = BACKEND_DEFER;
+	int pattern_ret = BACKEND_DEFER;
 	int global_ret = BACKEND_DEFER;
 
 	if (!conf->acl_checks)
@@ -627,6 +675,15 @@ int be_files_aclcheck(void *handle,
 		if(ret == BACKEND_DENY)
 			return BACKEND_DENY;
 	}
+
+	/* Check username pattern ACL. */
+	pattern_ret = do_user_pattern_aclcheck(conf, clientid, username, topic, access);
+
+	if (pattern_ret == BACKEND_DENY)
+		return BACKEND_DENY;
+
+	if (pattern_ret == BACKEND_ALLOW)
+		ret = BACKEND_ALLOW;
 
 	if (dllist_empty(&acl_entries))
 		return ret;
